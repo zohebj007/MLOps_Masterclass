@@ -41,21 +41,4 @@ variable "key_name" {
   type        = string
 }
 
-variable "rds_instance_class" {
-  description = "RDS instance class"
-  type        = string
-  default     = "db.t3.micro"
-}
-
-variable "rds_username" {
-  description = "RDS master username"
-  type        = string
-  default     = "admin"
-}
-
-variable "rds_password" {
-  description = "RDS master password"
-  type        = string
-  default     = "Admin12345!"
-}
 
