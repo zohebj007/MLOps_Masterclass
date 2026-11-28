@@ -25,7 +25,7 @@ def index():
             arr_scaled = scaler.transform(arr)
             pred = model.predict(arr_scaled)[0]
             prob = model.predict_proba(arr_scaled)[0,1]
-            result = "Positive" if pred == 1 else "Negative"
+            result = "Positive for Diabetes" if pred == 1 else "Negative for diabetes"
         except Exception as e:
             result = f"Error: {e}"
     return render_template("index.html", features=FEATURES, result=result, prob=prob)
