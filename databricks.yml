@@ -1,0 +1,31 @@
+# databricks.yml
+bundle:
+  name: mlops-training
+
+workspace:
+  host: https://adb-7405609813960866.6.azuredatabricks.net
+  profile: jahagirdarzoheb
+
+resources:
+  jobs:
+    train_model_job:
+      name: "Train Iris Model (UC)"
+      tasks:
+        - task_key: train_task
+          spark_python_task:
+            python_file: "/Azure/DataBricks/train.py"
+          # Links this task to the serverless environment defined below
+          environment_key: serverless_ml_env
+          libraries:
+            - pypi:
+                package: mlflow==2.10.0
+            - pypi:
+                package: scikit-learn==1.2.1
+            - pypi:
+                package: pandas
+
+      # Define the serverless runtime environment requirements
+      environments:
+        - environment_key: serverless_ml_env
+          spec:
+            client: "1" # Specifies serverless jobs environment version

@@ -1,64 +1,165 @@
+# data_preprocessing.py
 import pandas as pd
 import numpy as np
-import argparse
 import os
-from sklearn.model_selection import train_test_split
 import logging
+from sklearn.model_selection import train_test_split
+from pyspark.sql import SparkSession
+import pyspark.sql.functions as F
 
 # Set up logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
-def _parse_args():
-    parser = argparse.ArgumentParser()
-
-    # Data, model, and output directories
-    parser.add_argument('--filepath', type=str, default='/opt/ml/processing/input/')
-    parser.add_argument('--filename', type=str, default='diabetes.csv')
-    parser.add_argument('--outputpath_train', type=str, default='/opt/ml/processing/output/train/')
-    parser.add_argument('--outputpath_test', type=str, default='/opt/ml/processing/output/test/')
-    parser.add_argument('--outputpath_val', type=str, default='/opt/ml/processing/output/validation/')
+def preprocess_data(df):
+    """
+    Preprocess the diabetes dataset
+    """
+    logger.info("Starting preprocessing...")
     
-    return parser.parse_known_args()
-if __name__=="__main__":
-    args, _ = _parse_args()
-    logger.info("Arguments parsed. Filepath: %s, Filename: %s, Outputpath Train: %s, Outputpath Test: %s", args.filepath, args.filename, args.outputpath_train, args.outputpath_test)
-
-    df = pd.read_csv(os.path.join(args.filepath, args.filename))
-    logger.info("Data loaded from %s", os.path.join(args.filepath, args.filename))
+    # Drop unnecessary columns
+    df.drop(['SkinThickness', 'Insulin'], axis=1, inplace=True)
+    logger.info("Dropped 'SkinThickness' and 'Insulin' columns")
     
-    # Preprocessing
-    df.drop(['SkinThickness','Insulin'], axis=1, inplace=True)
-# Replace 0s in selected columns with median values
-zero_as_missing = ["Glucose", "BloodPressure", "BMI"]
-for col in zero_as_missing:
-    df[col] = df[col].replace(0, np.nan)
-    df[col].fillna(df[col].median(), inplace=True)
+    # Replace 0s in selected columns with median values
+    zero_as_missing = ["Glucose", "BloodPressure", "BMI"]
+    for col in zero_as_missing:
+        df[col] = df[col].replace(0, np.nan)
+        df[col].fillna(df[col].median(), inplace=True)
+        logger.info(f"Replaced zeros in '{col}' with median: {df[col].median()}")
     
-    y = df["Outcome"]
+    return df
+
+def split_data(df, test_size=0.3, val_size=0.15, random_state=7):
+    """
+    Split data into train, validation, and test sets
+    """
+    # First split: separate test set
+    train_data, temp_data = train_test_split(
+        df, 
+        test_size=test_size, 
+        random_state=random_state, 
+        stratify=df["Outcome"]
+    )
     
-    # Train-Test Split
-# First, split the data into 70% train and 30% temp
-    train_data, temp_data = train_test_split(df, test_size=0.3, random_state=7, stratify=y)
+    # Second split: separate validation and test from temp
+    val_data, test_data = train_test_split(
+        temp_data, 
+        test_size=0.5,  # This makes it 15% of original (50% of 30%)
+        random_state=random_state, 
+        stratify=temp_data["Outcome"]
+    )
+    
+    logger.info(f"Train size: {len(train_data)} ({len(train_data)/len(df)*100:.1f}%)")
+    logger.info(f"Validation size: {len(val_data)} ({len(val_data)/len(df)*100:.1f}%)")
+    logger.info(f"Test size: {len(test_data)} ({len(test_data)/len(df)*100:.1f}%)")
+    
+    return train_data, val_data, test_data
 
-# Then, split the temp data into 50% validation and 50% test (which is 15% each of the original data)
-    val_data, test_data = train_test_split(temp_data, test_size=0.5, random_state=7, stratify=temp_data[y.name])
+def save_to_dbfs(df, path):
+    """
+    Save DataFrame to DBFS or local filesystem
+    """
+    # For local file system (works in Databricks too)
+    df.to_csv(path, index=False)
+    logger.info(f"Saved data to: {path}")
+    return path
 
-    logger.info("Train-Validation-Test split completed. Train size: %d, Validation size: %d, Test size: %d", len(train_data), len(val_data), len(test_data))
+def save_to_delta(df, table_name, mode="overwrite"):
+    """
+    Save DataFrame as Delta table (recommended for Databricks)
+    """
+    spark = SparkSession.builder.getOrCreate()
+    
+    # Convert pandas to Spark DataFrame
+    spark_df = spark.createDataFrame(df)
+    
+    # Save as Delta table
+    spark_df.write.mode(mode).saveAsTable(table_name)
+    logger.info(f"Saved to Delta table: {table_name}")
+    
+    return table_name
 
-# Save to local CSV files
-    os.makedirs(args.outputpath_train, exist_ok=True)
-    os.makedirs(args.outputpath_val, exist_ok=True)
-    os.makedirs(args.outputpath_test, exist_ok=True)
+def main():
+    """
+    Main execution function
+    """
+    # Get current directory (where this script is)
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    
+    # Path to your data file (in same folder)
+    input_file = os.path.join(current_dir, 'diabetes.csv')
+    
+    # Output paths - can use local or DBFS
+    output_dir = os.path.join(current_dir, 'processed_data')
+    os.makedirs(output_dir, exist_ok=True)
+    
+    # For DBFS storage (commented out)
+    # output_dir = '/dbfs/FileStore/processed_data'
+    
+    logger.info("="*50)
+    logger.info(f"Starting data preprocessing on Databricks")
+    logger.info(f"Input file: {input_file}")
+    logger.info(f"Output directory: {output_dir}")
+    logger.info("="*50)
+    
+    # Check if file exists
+    if not os.path.exists(input_file):
+        logger.error(f"File not found: {input_file}")
+        logger.error(f"Current directory: {current_dir}")
+        logger.error(f"Files in current directory: {os.listdir(current_dir)}")
+        raise FileNotFoundError(f"Input file not found: {input_file}")
+    
+    # Load data
+    logger.info("Loading data...")
+    df = pd.read_csv(input_file)
+    logger.info(f"Data loaded. Shape: {df.shape}")
+    logger.info(f"Columns: {df.columns.tolist()}")
+    logger.info(f"Class distribution:\n{df['Outcome'].value_counts()}")
+    
+    # Preprocess
+    df = preprocess_data(df)
+    
+    # Split
+    train_data, val_data, test_data = split_data(df)
+    
+    # Save locally (for further processing in Databricks)
+    train_path = os.path.join(output_dir, 'diabetes_train.csv')
+    val_path = os.path.join(output_dir, 'diabetes_val.csv')
+    test_path = os.path.join(output_dir, 'diabetes_test.csv')
+    
+    save_to_dbfs(train_data, train_path)
+    save_to_dbfs(val_data, val_path)
+    save_to_dbfs(test_data, test_path)
+    
+    # Optionally save as Delta tables (better for Databricks)
+    # save_to_delta(train_data, 'diabetes_train_delta')
+    # save_to_delta(val_data, 'diabetes_val_delta')
+    # save_to_delta(test_data, 'diabetes_test_delta')
+    
+    logger.info("="*50)
+    logger.info("Data preprocessing completed successfully!")
+    logger.info(f"Files saved to: {output_dir}")
+    logger.info("="*50)
+    
+    # Return summary
+    summary = {
+        'train_size': len(train_data),
+        'val_size': len(val_data),
+        'test_size': len(test_data),
+        'train_path': train_path,
+        'val_path': val_path,
+        'test_path': test_path
+    }
+    
+    print("\n📊 Processing Summary:")
+    print(f"  - Train samples: {summary['train_size']}")
+    print(f"  - Validation samples: {summary['val_size']}")
+    print(f"  - Test samples: {summary['test_size']}")
+    print(f"  - Output directory: {output_dir}")
+    
+    return summary
 
-    train_file = os.path.join(args.outputpath_train, 'diabetes_train.csv')
-    val_file = os.path.join(args.outputpath_val, 'diabetes_val.csv')
-    test_file = os.path.join(args.outputpath_test, 'diabetes_test.csv')
-
-    train_data.to_csv(train_file, index=False)
-    val_data.to_csv(val_file, index=False)
-    test_data.to_csv(test_file, index=False)
-
-    logger.info("Train, validation, and test data saved to %s, %s, and %s", train_file, val_file, test_file)
-
-    print("## Preprocessing and uploading completed. Exiting.")
+if __name__ == "__main__":
+    # Run the preprocessing
+    summary = main()

@@ -2,9 +2,19 @@
 __pycache__/
 *.py[codz]
 *$py.class
-
+terraform.tfstate.backup
+terraform.tfstate
+.terraform.lock.hcl
+.terraform/
+.vscode/
 # C extensions
 *.so
+
+#github-actions_key
+github-actions*
+mlruns
+mlflow.db
+activate-mlops-env.sh
 
 # Distribution / packaging
 .Python
@@ -205,3 +215,9 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+.databricks
+
+.databricks
+
+.databricks

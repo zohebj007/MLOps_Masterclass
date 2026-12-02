@@ -1,0 +1,18 @@
+services:
+    app:
+        build:
+          context: ..
+          dockerfile: Docker/DockerFile
+        image: testing-docker-compose
+        container_name: diabetes_app
+        ports:
+            - "5000:5000"
+        environment:
+            - FLASK_ENV=production
+        networks:
+            - testing-nginx
+
+networks:
+    testing-nginx:
+        driver: bridge
+ 
